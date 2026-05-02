@@ -4,6 +4,7 @@ import { CommonModule } from '@angular/common';
 import { InputComponent } from '../../shared/input/input.component';
 import { AlertComponent } from '../../shared/alert/alert.component';
 import { Auth, createUserWithEmailAndPassword } from '@angular/fire/auth';
+import { Firestore, collection, addDoc, serverTimestamp } from '@angular/fire/firestore';
 
 @Component({
   selector: 'app-register',
@@ -17,6 +18,7 @@ export class RegisterComponent {
   // =============================================
   fb = inject(FormBuilder);
   #auth = inject(Auth);
+  #firestore = inject(Firestore);
 
   // =============================================
   //  FORM SETUP
@@ -45,15 +47,23 @@ export class RegisterComponent {
   inSubmission = signal(false);
 
   // =============================================
-  // REGISTER USER HANDLER
+  // REGISTER FLOW: AUTH + PROFILE CREATION
   // =============================================
   async register() {
     this.startSubmission();
 
-    const { email, password } = this.form.getRawValue();
+    const { name, email, age, phoneNumber, password } = this.form.getRawValue();
 
     try {
       const userCred = await this.createUser(email, password);
+
+      await this.createUserDocument(userCred.user.uid, {
+        name,
+        email,
+        age,
+        phoneNumber,
+      });
+
       console.log(userCred); // to debug only
     } catch (error: any) {
       this.handleError(error);
@@ -64,7 +74,7 @@ export class RegisterComponent {
   }
 
   // =============================================
-  // UI STATE: START SUBMISSION
+  // UI STATE: START SUBMISSION (LOADING)
   // =============================================
   private startSubmission() {
     this.showAlert.set(true);
@@ -74,18 +84,31 @@ export class RegisterComponent {
   }
 
   // =============================================
-  // FIREBASE CALL (Auth Layer)
+  // AUTH: CREATE USER WITH EMAIL & PASSWORD
   // =============================================
   private createUser(email: string, password: string) {
     return createUserWithEmailAndPassword(this.#auth, email, password);
   }
 
   // =============================================
-  // ERROR HANDLING
+  // FIRESTORE: CREATE USER PROFILE DOCUMENT
+  // =============================================
+  private createUserDocument(uid: string, data: any) {
+    return addDoc(collection(this.#firestore, 'users'), {
+      uid,
+      ...data,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  // =============================================
+  // ERROR HANDLING: FIREBASE AUTH & FIRESTORE ERRORS
   // =============================================
   private handleError(error: any) {
     console.log(error); // to debug only
+
     switch (error.code) {
+      // AUTH ERRORS
       case 'auth/email-already-in-use':
         this.alertMsg.set('This email is already in use.');
         break;
@@ -102,6 +125,15 @@ export class RegisterComponent {
         this.alertMsg.set('Network error. Check your connection.');
         break;
 
+      // FIRESTORE ERRORS
+      case 'permission-denied':
+        this.alertMsg.set('You do not have permission to perform this action.');
+        break;
+
+      case 'unavailable':
+        this.alertMsg.set('Firestore service is temporarily unavailable.');
+        break;
+
       default:
         this.alertMsg.set('An unexpected error occurred. Please try again.');
     }
@@ -111,7 +143,7 @@ export class RegisterComponent {
   }
 
   // =============================================
-  // SUCCESS HANDLING
+  // SUCCESS STATE: USER CREATED
   // =============================================
   private handleSuccess() {
     this.alertMsg.set('Success! Your account has been created.');
